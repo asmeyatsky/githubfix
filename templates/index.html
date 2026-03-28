@@ -170,11 +170,12 @@
 <script>
 let data = null;
 let currentSection = null;
+let ownerFilter = 'all';
 
 const SECTIONS = [
   { key: 'active',           label: 'Active',          color: 'green',  actions: ['star', 'transfer', 'archive'] },
   { key: 'stale',            label: 'Stale (>1yr)',     color: 'yellow', actions: ['archive', 'transfer'] },
-  { key: 'old_forks',        label: 'Old Forks (>6mo)', color: 'red',    actions: ['delete'] },
+  { key: 'old_forks',        label: 'Old Forks (>6mo)', color: 'red',    actions: ['archive', 'delete', 'transfer'] },
   { key: 'no_topics',        label: 'Missing Topics',   color: 'purple', actions: ['topics'] },
   { key: 'already_archived', label: 'Archived',         color: 'dim',    actions: [] },
 ];
@@ -213,18 +214,25 @@ function renderDashboard() {
 
 // ── Section rendering ──────────────────────────────────────────────
 
+function getOwners(repos) {
+  const owners = new Set(repos.map(r => r.owner?.login).filter(Boolean));
+  return [...owners].sort();
+}
+
 function showSection(key) {
   currentSection = key;
   renderDashboard();
   const sec = SECTIONS.find(s => s.key === key);
-  const repos = data[key] || [];
+  const allRepos = data[key] || [];
   const container = document.getElementById('sections');
 
-  if (!repos.length) {
+  if (!allRepos.length) {
     container.innerHTML = `<div class="empty">No repos in this category.</div>`;
     return;
   }
 
+  const owners = getOwners(allRepos);
+  const repos = ownerFilter === 'all' ? allRepos : allRepos.filter(r => r.owner?.login === ownerFilter);
   const showTopicInput = sec.actions.includes('topics');
 
   container.innerHTML = `
@@ -234,6 +242,12 @@ function showSection(key) {
         <span style="font-size:13px;color:var(--dim)">Select all</span>
       </label>
       <span class="selected-count" id="selCount"></span>
+      ${owners.length > 1 ? `
+        <select id="ownerFilter" onchange="filterByOwner(this.value)" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:4px 8px;color:var(--text);font-size:13px;font-family:inherit;">
+          <option value="all" ${ownerFilter === 'all' ? 'selected' : ''}>All owners (${allRepos.length})</option>
+          ${owners.map(o => `<option value="${o}" ${ownerFilter === o ? 'selected' : ''}>${o} (${allRepos.filter(r => r.owner?.login === o).length})</option>`).join('')}
+        </select>
+      ` : ''}
       <span class="spacer"></span>
       ${sec.actions.includes('archive') ? '<button class="btn" onclick="bulkAction(\'archive\')">Archive Selected</button>' : ''}
       ${sec.actions.includes('delete') ? '<button class="btn danger" onclick="bulkAction(\'delete\')">Delete Selected</button>' : ''}
@@ -241,6 +255,7 @@ function showSection(key) {
       ${sec.actions.includes('transfer') ? '<button class="btn" onclick="bulkAction(\'transfer\')">Transfer Selected</button>' : ''}
       ${sec.actions.includes('topics') ? '<button class="btn" onclick="bulkAction(\'topics\')">Apply Topics</button>' : ''}
     </div>
+    ${!repos.length ? '<div class="empty">No repos for this owner in this category.</div>' : `
     <table class="repo-table">
       <thead>
         <tr>
@@ -270,8 +285,13 @@ function showSection(key) {
           </tr>
         `).join('')}
       </tbody>
-    </table>
+    </table>`}
   `;
+}
+
+function filterByOwner(val) {
+  ownerFilter = val;
+  showSection(currentSection);
 }
 
 function toggleAll(checked) {
@@ -315,29 +335,8 @@ function bulkAction(action) {
 
   const extra = document.getElementById('modalExtra');
   if (action === 'transfer') {
-    const orgs = data.orgs || [];
-    extra.innerHTML = `
-      <label style="font-size:13px;color:var(--dim);display:block;margin-bottom:6px">Target organization</label>
-      <select id="orgSelect" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:14px;margin-bottom:8px;font-family:inherit;">
-        ${orgs.map(o => `<option value="${o}">${o}</option>`).join('')}
-        <option value="__new__">+ Create new org...</option>
-      </select>
-      <div id="newOrgRow" style="display:none;margin-bottom:8px;">
-        <div style="display:flex;gap:8px;align-items:center;">
-          <a href="https://github.com/organizations/plan" target="_blank" class="btn primary" style="text-decoration:none">Create org on GitHub</a>
-          <button class="btn" onclick="refreshOrgs()">Refresh org list</button>
-        </div>
-        <div style="font-size:12px;color:var(--dim);margin-top:6px;">Create the org on GitHub, then click "Refresh org list" to select it here.</div>
-      </div>
-    `;
-    document.getElementById('orgSelect').onchange = function() {
-      document.getElementById('newOrgRow').style.display = this.value === '__new__' ? 'block' : 'none';
-    };
-    // If no orgs exist, auto-show the create row
-    if (!orgs.length) {
-      document.getElementById('orgSelect').value = '__new__';
-      document.getElementById('newOrgRow').style.display = 'block';
-    }
+    extra.innerHTML = '<div style="color:var(--dim);font-size:13px;">Loading orgs...</div>';
+    populateOrgSelect();
   } else {
     extra.innerHTML = '';
   }
@@ -350,21 +349,39 @@ function bulkAction(action) {
   document.getElementById('confirmModal').classList.add('show');
 }
 
-async function refreshOrgs() {
-  await fetch('/api/refresh', { method: 'POST' });
-  await loadData();
-  // Re-populate the dropdown with updated orgs
-  const sel = document.getElementById('orgSelect');
-  if (sel) {
-    const orgs = data.orgs || [];
-    sel.innerHTML = orgs.map(o => `<option value="${o}">${o}</option>`).join('')
-      + '<option value="__new__">+ Create new org...</option>';
-    if (orgs.length) {
-      sel.value = orgs[orgs.length - 1]; // select the newest org
-      document.getElementById('newOrgRow').style.display = 'none';
-    }
-    toast('Org list refreshed', 'success');
+async function populateOrgSelect(selectLast) {
+  const resp = await fetch('/api/orgs');
+  const result = await resp.json();
+  const orgs = result.orgs || [];
+  const extra = document.getElementById('modalExtra');
+  extra.innerHTML = `
+    <label style="font-size:13px;color:var(--dim);display:block;margin-bottom:6px">Target organization</label>
+    <select id="orgSelect" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:14px;margin-bottom:8px;font-family:inherit;">
+      ${orgs.map(o => `<option value="${o}">${o}</option>`).join('')}
+      <option value="__new__">+ Create new org...</option>
+    </select>
+    <div id="newOrgRow" style="display:none;margin-bottom:8px;">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a href="https://github.com/organizations/plan" target="_blank" class="btn primary" style="text-decoration:none">Create org on GitHub</a>
+        <button class="btn" onclick="refreshOrgs()">Refresh org list</button>
+      </div>
+      <div style="font-size:12px;color:var(--dim);margin-top:6px;">Create the org on GitHub, then click "Refresh org list" to select it here.</div>
+    </div>
+  `;
+  document.getElementById('orgSelect').onchange = function() {
+    document.getElementById('newOrgRow').style.display = this.value === '__new__' ? 'block' : 'none';
+  };
+  if (!orgs.length) {
+    document.getElementById('orgSelect').value = '__new__';
+    document.getElementById('newOrgRow').style.display = 'block';
+  } else if (selectLast) {
+    document.getElementById('orgSelect').value = orgs[orgs.length - 1];
   }
+}
+
+async function refreshOrgs() {
+  await populateOrgSelect(true);
+  toast('Org list refreshed', 'success');
 }
 
 function closeModal() {

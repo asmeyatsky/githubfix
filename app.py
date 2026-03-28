@@ -163,6 +163,14 @@ def api_refresh():
     return jsonify({"ok": True})
 
 
+@app.route("/api/orgs")
+def api_orgs():
+    """Always fetch fresh orgs from GitHub."""
+    orgs = fetch_orgs()
+    _cache["orgs"] = orgs
+    return jsonify({"orgs": orgs})
+
+
 @app.route("/api/archive", methods=["POST"])
 def api_archive():
     repos = request.json.get("repos", [])
