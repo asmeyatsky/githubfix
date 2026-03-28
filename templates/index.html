@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GitHub Repo Cleanup</title>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149;
+    --purple: #bc8cff; --radius: 8px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5;
+    padding: 24px; max-width: 1200px; margin: 0 auto;
+  }
+  h1 { font-size: 24px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { color: var(--dim); margin-bottom: 24px; font-size: 14px; }
+
+  /* Dashboard cards */
+  .dashboard {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px; margin-bottom: 32px;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px; text-align: center;
+    cursor: pointer; transition: border-color 0.15s;
+  }
+  .card:hover, .card.active { border-color: var(--accent); }
+  .card .count { font-size: 32px; font-weight: 700; }
+  .card .label { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.5px; }
+  .card.green .count  { color: var(--green); }
+  .card.yellow .count { color: var(--yellow); }
+  .card.red .count    { color: var(--red); }
+  .card.purple .count { color: var(--purple); }
+  .card.dim .count    { color: var(--dim); }
+
+  /* Toolbar */
+  .toolbar {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 12px; min-height: 40px;
+  }
+  .toolbar .spacer { flex: 1; }
+  .selected-count { font-size: 13px; color: var(--dim); }
+
+  /* Buttons */
+  btn, .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 13px;
+    cursor: pointer; transition: all 0.15s; font-family: inherit;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: var(--red); color: #fff; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { opacity: 0.85; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Table */
+  .repo-table { width: 100%; border-collapse: collapse; }
+  .repo-table th, .repo-table td {
+    text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .repo-table th {
+    background: var(--surface); color: var(--dim); font-weight: 600;
+    position: sticky; top: 0; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .repo-table tr:hover td { background: rgba(88,166,255,0.04); }
+  .repo-table input[type="checkbox"] {
+    width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;
+  }
+  .repo-name a { color: var(--accent); text-decoration: none; font-weight: 500; }
+  .repo-name a:hover { text-decoration: underline; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 12px;
+    font-size: 11px; font-weight: 500;
+  }
+  .badge.private { background: rgba(210,153,34,0.15); color: var(--yellow); }
+  .badge.fork { background: rgba(188,140,255,0.15); color: var(--purple); }
+  .badge.topic {
+    background: rgba(88,166,255,0.12); color: var(--accent);
+    margin: 1px 2px; cursor: default;
+  }
+  .desc { color: var(--dim); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .age { color: var(--dim); white-space: nowrap; }
+
+  /* Topic input */
+  .topic-input {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+    color: var(--text); padding: 4px 8px; font-size: 12px; width: 180px;
+    font-family: inherit;
+  }
+  .topic-input::placeholder { color: var(--dim); }
+
+  /* Modal */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+    z-index: 100; align-items: center; justify-content: center;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 24px; max-width: 480px; width: 90%;
+  }
+  .modal h2 { font-size: 18px; margin-bottom: 12px; }
+  .modal p { color: var(--dim); font-size: 14px; margin-bottom: 16px; }
+  .modal .repo-list { font-size: 13px; margin-bottom: 16px; max-height: 200px; overflow-y: auto; }
+  .modal .repo-list div { padding: 3px 0; }
+  .modal .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal input[type="text"] {
+    width: 100%; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 8px 12px; color: var(--text); font-size: 14px;
+    margin-bottom: 16px; font-family: inherit;
+  }
+
+  /* Toast */
+  .toast-container { position: fixed; top: 16px; right: 16px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 16px; font-size: 13px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.4); animation: slideIn 0.2s ease;
+    max-width: 360px;
+  }
+  .toast.success { border-left: 3px solid var(--green); }
+  .toast.error { border-left: 3px solid var(--red); }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } }
+
+  .loading { text-align: center; padding: 48px; color: var(--dim); }
+  .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.6s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .section { display: none; }
+  .section.visible { display: block; }
+  .empty { text-align: center; padding: 32px; color: var(--dim); }
+</style>
+</head>
+<body>
+
+<h1>GitHub Repo Cleanup</h1>
+<p class="subtitle">Logged in as <strong id="username">...</strong> &middot; <span id="total">0</span> repos &middot; <button class="btn" onclick="refresh()" id="refreshBtn">Refresh</button></p>
+
+<div class="dashboard" id="dashboard"></div>
+
+<!-- Sections for each category -->
+<div id="sections"></div>
+
+<!-- Confirm Modal -->
+<div class="modal-overlay" id="confirmModal">
+  <div class="modal">
+    <h2 id="modalTitle">Confirm</h2>
+    <p id="modalDesc"></p>
+    <div class="repo-list" id="modalRepos"></div>
+    <div id="modalExtra"></div>
+    <div class="actions">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn danger" id="modalConfirm">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toasts"></div>
+
+<script>
+let data = null;
+let currentSection = null;
+
+const SECTIONS = [
+  { key: 'active',           label: 'Active',          color: 'green',  actions: ['star', 'transfer', 'archive'] },
+  { key: 'stale',            label: 'Stale (>1yr)',     color: 'yellow', actions: ['archive', 'transfer'] },
+  { key: 'old_forks',        label: 'Old Forks (>6mo)', color: 'red',    actions: ['delete'] },
+  { key: 'no_topics',        label: 'Missing Topics',   color: 'purple', actions: ['topics'] },
+  { key: 'already_archived', label: 'Archived',         color: 'dim',    actions: [] },
+];
+
+// ── Data fetching ──────────────────────────────────────────────────
+
+async function loadData() {
+  const resp = await fetch('/api/data');
+  data = await resp.json();
+  document.getElementById('username').textContent = data.username;
+  document.getElementById('total').textContent = data.total;
+  renderDashboard();
+  if (currentSection) showSection(currentSection);
+}
+
+async function refresh() {
+  const btn = document.getElementById('refreshBtn');
+  btn.disabled = true; btn.textContent = 'Refreshing...';
+  await fetch('/api/refresh', { method: 'POST' });
+  await loadData();
+  btn.disabled = false; btn.textContent = 'Refresh';
+  toast('Data refreshed', 'success');
+}
+
+// ── Dashboard ──────────────────────────────────────────────────────
+
+function renderDashboard() {
+  const el = document.getElementById('dashboard');
+  el.innerHTML = SECTIONS.map(s => `
+    <div class="card ${s.color} ${currentSection === s.key ? 'active' : ''}" onclick="showSection('${s.key}')">
+      <div class="count">${data.counts[s.key] || 0}</div>
+      <div class="label">${s.label}</div>
+    </div>
+  `).join('');
+}
+
+// ── Section rendering ──────────────────────────────────────────────
+
+function showSection(key) {
+  currentSection = key;
+  renderDashboard();
+  const sec = SECTIONS.find(s => s.key === key);
+  const repos = data[key] || [];
+  const container = document.getElementById('sections');
+
+  if (!repos.length) {
+    container.innerHTML = `<div class="empty">No repos in this category.</div>`;
+    return;
+  }
+
+  const showTopicInput = sec.actions.includes('topics');
+
+  container.innerHTML = `
+    <div class="toolbar">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+        <input type="checkbox" id="selectAll" onchange="toggleAll(this.checked)">
+        <span style="font-size:13px;color:var(--dim)">Select all</span>
+      </label>
+      <span class="selected-count" id="selCount"></span>
+      <span class="spacer"></span>
+      ${sec.actions.includes('archive') ? '<button class="btn" onclick="bulkAction(\'archive\')">Archive Selected</button>' : ''}
+      ${sec.actions.includes('delete') ? '<button class="btn danger" onclick="bulkAction(\'delete\')">Delete Selected</button>' : ''}
+      ${sec.actions.includes('star') ? '<button class="btn" onclick="bulkAction(\'star\')">Star Selected</button>' : ''}
+      ${sec.actions.includes('transfer') ? '<button class="btn" onclick="bulkAction(\'transfer\')">Transfer Selected</button>' : ''}
+      ${sec.actions.includes('topics') ? '<button class="btn" onclick="bulkAction(\'topics\')">Apply Topics</button>' : ''}
+    </div>
+    <table class="repo-table">
+      <thead>
+        <tr>
+          <th style="width:36px"></th>
+          <th>Repository</th>
+          <th>Owner</th>
+          <th>Description</th>
+          <th>Last push</th>
+          <th>Topics</th>
+          ${showTopicInput ? '<th>Add topics</th>' : ''}
+        </tr>
+      </thead>
+      <tbody>
+        ${repos.map((r, i) => `
+          <tr>
+            <td><input type="checkbox" class="repo-cb" data-repo="${r.full_name}" data-idx="${i}" onchange="updateCount()"></td>
+            <td class="repo-name">
+              <a href="${r.url}" target="_blank">${r.name}</a>
+              ${r.visibility === 'PRIVATE' ? ' <span class="badge private">private</span>' : ''}
+              ${r.isFork ? ' <span class="badge fork">fork</span>' : ''}
+            </td>
+            <td style="color:var(--dim)">${r.owner?.login || ''}</td>
+            <td class="desc" title="${(r.description || '').replace(/"/g, '&quot;')}">${r.description || ''}</td>
+            <td class="age">${r.pushed_ago}</td>
+            <td>${(r.topics || []).map(t => `<span class="badge topic">${t}</span>`).join(' ')}</td>
+            ${showTopicInput ? `<td><input class="topic-input" data-repo="${r.full_name}" placeholder="e.g. tool, legacy"></td>` : ''}
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function toggleAll(checked) {
+  document.querySelectorAll('.repo-cb').forEach(cb => cb.checked = checked);
+  updateCount();
+}
+
+function updateCount() {
+  const checked = document.querySelectorAll('.repo-cb:checked');
+  const el = document.getElementById('selCount');
+  if (el) el.textContent = checked.length ? `${checked.length} selected` : '';
+}
+
+function getSelected() {
+  return [...document.querySelectorAll('.repo-cb:checked')].map(cb => cb.dataset.repo);
+}
+
+// ── Bulk actions ───────────────────────────────────────────────────
+
+function bulkAction(action) {
+  if (action === 'topics') return doTopics();
+  const selected = getSelected();
+  if (!selected.length) { toast('Select at least one repo', 'error'); return; }
+
+  const titles = {
+    archive: 'Archive Repos',
+    delete: 'Delete Repos',
+    star: 'Star Repos',
+    transfer: 'Transfer Repos',
+  };
+  const descs = {
+    archive: 'These repos will be archived (read-only). This can be reversed.',
+    delete: 'These repos will be PERMANENTLY DELETED. This cannot be undone!',
+    star: 'These repos will be starred on your profile.',
+    transfer: 'Enter the target organization name:',
+  };
+
+  document.getElementById('modalTitle').textContent = titles[action];
+  document.getElementById('modalDesc').textContent = descs[action];
+  document.getElementById('modalRepos').innerHTML = selected.map(r => `<div>${r}</div>`).join('');
+
+  const extra = document.getElementById('modalExtra');
+  if (action === 'transfer') {
+    const orgs = data.orgs || [];
+    extra.innerHTML = `
+      <label style="font-size:13px;color:var(--dim);display:block;margin-bottom:6px">Target organization</label>
+      <select id="orgSelect" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 12px;color:var(--text);font-size:14px;margin-bottom:8px;font-family:inherit;">
+        ${orgs.map(o => `<option value="${o}">${o}</option>`).join('')}
+        <option value="__new__">+ Create new org...</option>
+      </select>
+      <div id="newOrgRow" style="display:none;margin-bottom:8px;">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a href="https://github.com/organizations/plan" target="_blank" class="btn primary" style="text-decoration:none">Create org on GitHub</a>
+          <button class="btn" onclick="refreshOrgs()">Refresh org list</button>
+        </div>
+        <div style="font-size:12px;color:var(--dim);margin-top:6px;">Create the org on GitHub, then click "Refresh org list" to select it here.</div>
+      </div>
+    `;
+    document.getElementById('orgSelect').onchange = function() {
+      document.getElementById('newOrgRow').style.display = this.value === '__new__' ? 'block' : 'none';
+    };
+    // If no orgs exist, auto-show the create row
+    if (!orgs.length) {
+      document.getElementById('orgSelect').value = '__new__';
+      document.getElementById('newOrgRow').style.display = 'block';
+    }
+  } else {
+    extra.innerHTML = '';
+  }
+
+  const btn = document.getElementById('modalConfirm');
+  btn.className = action === 'delete' ? 'btn danger' : 'btn primary';
+  btn.textContent = titles[action];
+  btn.onclick = () => executeAction(action, selected);
+
+  document.getElementById('confirmModal').classList.add('show');
+}
+
+async function refreshOrgs() {
+  await fetch('/api/refresh', { method: 'POST' });
+  await loadData();
+  // Re-populate the dropdown with updated orgs
+  const sel = document.getElementById('orgSelect');
+  if (sel) {
+    const orgs = data.orgs || [];
+    sel.innerHTML = orgs.map(o => `<option value="${o}">${o}</option>`).join('')
+      + '<option value="__new__">+ Create new org...</option>';
+    if (orgs.length) {
+      sel.value = orgs[orgs.length - 1]; // select the newest org
+      document.getElementById('newOrgRow').style.display = 'none';
+    }
+    toast('Org list refreshed', 'success');
+  }
+}
+
+function closeModal() {
+  document.getElementById('confirmModal').classList.remove('show');
+}
+
+async function executeAction(action, repos) {
+  closeModal();
+  const btn = document.getElementById('modalConfirm');
+
+  let url, body;
+  if (action === 'transfer') {
+    const sel = document.getElementById('orgSelect');
+    const org = sel ? sel.value : '';
+    if (!org || org === '__new__') { toast('Select or create an organization first', 'error'); return; }
+    url = '/api/transfer';
+    body = { repos, org };
+  } else {
+    url = `/api/${action}`;
+    body = { repos };
+  }
+
+  toast(`Processing ${repos.length} repo(s)...`, 'success');
+
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const result = await resp.json();
+
+  const ok = result.results.filter(r => r.ok).length;
+  const fail = result.results.filter(r => !r.ok).length;
+
+  if (fail) toast(`${ok} succeeded, ${fail} failed`, 'error');
+  else toast(`${ok} repo(s) ${action}d successfully`, 'success');
+
+  await loadData();
+}
+
+async function doTopics() {
+  // Gather topic inputs for selected repos (or all with typed topics)
+  const inputs = document.querySelectorAll('.topic-input');
+  const items = [];
+  inputs.forEach(inp => {
+    const val = inp.value.trim();
+    if (!val) return;
+    const topics = val.split(',').map(t => t.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean);
+    if (topics.length) items.push({ repo: inp.dataset.repo, topics });
+  });
+
+  if (!items.length) { toast('Type topics in the input fields first', 'error'); return; }
+
+  toast(`Adding topics to ${items.length} repo(s)...`, 'success');
+
+  const resp = await fetch('/api/topics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items }),
+  });
+  const result = await resp.json();
+  toast(`Topics added to ${result.results.length} repo(s)`, 'success');
+  await loadData();
+}
+
+// ── Toast ──────────────────────────────────────────────────────────
+
+function toast(msg, type = 'success') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  document.getElementById('toasts').appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+// ── Init ───────────────────────────────────────────────────────────
+loadData();
+</script>
+</body>
+</html>
